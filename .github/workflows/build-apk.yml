@@ -130,7 +130,8 @@ jobs:
                           @Override
                           public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
                               if (req != null && req.isForMainFrame()) {
-                                  view.loadDataWithBaseURL(null, "<html><body style='margin:0;background:#0f2942;color:#fff;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;text-align:center'><div><h2>AR Smart Service</h2><p>Connecting… Please wait</p><button onclick='location.href=\"https://arsmart.co.in/app/\"' style='padding:10px 20px;border:0;border-radius:10px;background:#1471e6;color:#fff;font-weight:bold'>Retry Now</button></div><script>setTimeout(function(){location.href='https://arsmart.co.in/app/'},2500);</script></body></html>", "text/html", "UTF-8", null);
+                                  String retryHtml = "<html><body style='margin:0;background:#0f2942;color:#fff;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;text-align:center'><div><h2>AR Smart Service</h2><p>Connecting... Please wait</p><button onclick='retry()' style='padding:10px 20px;border:0;border-radius:10px;background:#1471e6;color:#fff;font-weight:bold'>Retry Now</button></div><script>function retry(){location.replace('https://arsmart.co.in/app/');}setTimeout(retry,2500);</script></body></html>";
+                        view.loadDataWithBaseURL(null, retryHtml, "text/html", "UTF-8", null);
                                   return;
                               }
                               super.onReceivedError(view, req, err);
@@ -224,5 +225,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AR-Smart-Service-v57-LIVE-APK
+          name: AR-Smart-Service-v65-LIVE-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
