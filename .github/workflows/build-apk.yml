@@ -82,8 +82,17 @@ jobs:
           const newMain = `${pkgLine}
 
           import android.Manifest;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.media.RingtoneManager;
+          import androidx.core.app.NotificationCompat;
           import android.content.Intent;
           import android.content.pm.PackageManager;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.provider.ContactsContract;
           import android.os.Build;
           import android.os.Bundle;
           import android.speech.RecognizerIntent;
@@ -106,13 +115,38 @@ jobs:
               private static final int REQ_AUDIO = 4001;
               private PermissionRequest pendingReq = null;
               private ActivityResultLauncher<Intent> voiceLauncher;
+              private ActivityResultLauncher<Intent> contactLauncher;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-                  if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 4002);
+                  java.util.List<String> reqPerms = new ArrayList<>();
+                  if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) reqPerms.add(Manifest.permission.POST_NOTIFICATIONS);
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) reqPerms.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) reqPerms.add(Manifest.permission.CAMERA);
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) reqPerms.add(Manifest.permission.READ_CONTACTS);
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) reqPerms.add(Manifest.permission.RECORD_AUDIO);
+                  if (!reqPerms.isEmpty()) {
+                      ActivityCompat.requestPermissions(this, reqPerms.toArray(new String[0]), 4002);
                   }
+
+                  contactLauncher = registerForActivityResult(
+                      new ActivityResultContracts.StartActivityForResult(),
+                      result -> {
+                          if (result.getResultCode() == RESULT_OK && result.getData() != null && result.getData().getData() != null) {
+                              Uri uri = result.getData().getData();
+                              String[] proj = new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER};
+                              try (Cursor c = getContentResolver().query(uri, proj, null, null, null)) {
+                                  if (c != null && c.moveToFirst()) {
+                                      String nm = c.getString(0);
+                                      String num = c.getString(1);
+                                      sendJs("window.__arContactResult && window.__arContactResult(" + JSONObject.quote(nm != null ? nm : "") + "," + JSONObject.quote(num != null ? num : "") + ");");
+                                      return;
+                                  }
+                              } catch (Exception ignored) {}
+                          }
+                      }
+                  );
 
                   voiceLauncher = registerForActivityResult(
                       new ActivityResultContracts.StartActivityForResult(),
@@ -142,6 +176,8 @@ jobs:
                           }
                       });
                       wv.addJavascriptInterface(new NativeVoiceBridge(), "ARNativeVoice");
+                      wv.addJavascriptInterface(new NativeContactsBridge(), "ARNativeContacts");
+                      wv.addJavascriptInterface(new NativeNotifyBridge(), "ARNativeNotify");
                       wv.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
                           @Override
                           public void onPermissionRequest(final PermissionRequest request) {
@@ -166,6 +202,9 @@ jobs:
               @Override
               public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
                   super.onRequestPermissionsResult(code, perms, results);
+                  if (code == 4003 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                      try { contactLauncher.launch(new Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)); } catch (Exception ignored) {}
+                  }
                   if (code == REQ_AUDIO && pendingReq != null) {
                       if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
                           pendingReq.grant(pendingReq.getResources());
@@ -200,6 +239,56 @@ jobs:
                               voiceLauncher.launch(i);
                           } catch (Exception e) {
                               sendJs("window.__arVoiceError && window.__arVoiceError('Google Voice Typing enable karein');");
+                          }
+                      });
+                  }
+              }
+
+
+              public class NativeNotifyBridge {
+                  @JavascriptInterface
+                  public void notify(final String title, final String body) {
+                      runOnUiThread(() -> {
+                          try {
+                              NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                              if (nm == null) return;
+                              String chId = "ar_bookings";
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                  NotificationChannel ch = new NotificationChannel(chId, "Bookings & Alerts", NotificationManager.IMPORTANCE_HIGH);
+                                  ch.enableVibration(true);
+                                  nm.createNotificationChannel(ch);
+                              }
+                              Intent intent = new Intent(MainActivity.this, MainActivity.class);
+                              intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                              PendingIntent pi = PendingIntent.getActivity(MainActivity.this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                              NotificationCompat.Builder nb = new NotificationCompat.Builder(MainActivity.this, chId)
+                                  .setSmallIcon(getApplicationInfo().icon)
+                                  .setContentTitle(title != null ? title : "AR Smart Service")
+                                  .setContentText(body != null ? body : "New update received")
+                                  .setPriority(NotificationCompat.PRIORITY_HIGH)
+                                  .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                                  .setAutoCancel(true)
+                                  .setContentIntent(pi);
+                              nm.notify((int)(System.currentTimeMillis() % 100000), nb.build());
+                          } catch (Exception ignored) {}
+                      });
+                  }
+              }
+
+              public class NativeContactsBridge {
+                  @JavascriptInterface
+                  public void pick() {
+                      runOnUiThread(() -> {
+                          if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.READ_CONTACTS)
+                                  != PackageManager.PERMISSION_GRANTED) {
+                              ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.READ_CONTACTS}, 4003);
+                              return;
+                          }
+                          try {
+                              Intent i = new Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI);
+                              contactLauncher.launch(i);
+                          } catch (Exception e) {
+                              sendJs("window.__arContactError && window.__arContactError('Could not open contacts');");
                           }
                       });
                   }
