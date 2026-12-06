@@ -84,6 +84,7 @@ jobs:
           import android.Manifest;
           import android.content.Intent;
           import android.content.pm.PackageManager;
+          import android.os.Build;
           import android.os.Bundle;
           import android.speech.RecognizerIntent;
           import android.webkit.JavascriptInterface;
@@ -109,6 +110,9 @@ jobs:
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 4002);
+                  }
 
                   voiceLauncher = registerForActivityResult(
                       new ActivityResultContracts.StartActivityForResult(),
@@ -225,5 +229,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AR-Smart-Service-v65-LIVE-APK
+          name: AR-Smart-Service-v88-LIVE-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
